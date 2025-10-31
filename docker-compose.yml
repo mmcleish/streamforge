@@ -1,0 +1,66 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: streamforge
+      POSTGRES_USER: streamforge
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U streamforge"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  control-plane:
+    build: ./control-plane
+    environment:
+      DATABASE_URL: postgresql://streamforge:${DB_PASSWORD:-changeme}@postgres:5432/streamforge
+      REDIS_URL: redis://redis:6379
+      API_HOST: 0.0.0.0
+      API_PORT: 8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./control-plane/app:/app/app
+      - /var/run/docker.sock:/var/run/docker.sock  # For managing workers
+    restart: unless-stopped
+
+  # Ingest workers will be spawned dynamically by control-plane
+  # But we can have a template here for reference
+  
+  nginx:
+    build: ./nginx
+    ports:
+      - "8080:80"
+    volumes:
+      - stream_output:/usr/share/nginx/html/streams
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  stream_output:
+
+networks:
+  default:
+    name: streamforge
